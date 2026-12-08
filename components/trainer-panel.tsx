@@ -52,11 +52,14 @@ export interface TrainerPanelProps {
   /** bluetoothSupported && isSecureContext, from the page. */
   bluetoothAvailable: boolean
   /**
-   * Latest SRM cadence in RPM (null when unavailable), as a VALUE rather than a
-   * getter: the panel is memoized, so a getter read during render would only be
-   * re-read when something else happened to re-render it.
+   * Latest SRM cadence in RPM (null when unavailable). A GETTER, read on every
+   * render of this panel, not a value: the panel re-renders on its own clock
+   * (trainer notifications, the 1 s staleness tick), and only a read at that
+   * moment sees the cadence change - or expire to null after 3 s of silence -
+   * while the page itself is not re-rendering (board not streaming, constant
+   * reference power). Must keep a stable identity, or the memo below is defeated.
    */
-  srmCadence: number | null
+  getSrmCadence: () => number | null
   boardReady: boolean
   boardStreaming: boolean
   /** Must keep a stable identity, or the memo below re-renders on every page tick. */
@@ -76,7 +79,7 @@ const RUNNER_TICK_MS = 250
  */
 export const TrainerPanel = memo(TrainerPanelImpl)
 
-function TrainerPanelImpl({ bluetoothAvailable, boardDeviceId, boardReady, boardStreaming, onPrepareStreaming, srmCadence }: TrainerPanelProps) {
+function TrainerPanelImpl({ bluetoothAvailable, boardDeviceId, boardReady, boardStreaming, onPrepareStreaming, getSrmCadence }: TrainerPanelProps) {
   /* The one collaborator that is not React, plus the mirror of its snapshot. */
   const { snapshot, controller } = useTrainerController({ boardDeviceId })
   const [cadenceGuidance, setCadenceGuidance] = useState(true)
@@ -283,6 +286,7 @@ function TrainerPanelImpl({ bluetoothAvailable, boardDeviceId, boardReady, board
 
   const cadenceTarget = mode === "protocol" && runner.status === "running"
     ? runner.protocol.steps[runner.stepIndex]?.targetCadenceRpm : undefined
+  const srmCadence = getSrmCadence()
   const guidanceCadence = selectGuidanceCadence({ srm: srmCadence, trainer: live?.cadenceRpm ?? null, trainerStale: stale, connected })
   const cadenceMessage = cadenceCue(cadenceTarget, guidanceCadence)
 

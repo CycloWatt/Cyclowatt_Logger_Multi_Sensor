@@ -1409,6 +1409,8 @@ export default function BluetoothDataLogger() {
     }
   })
   const prepareTrainerStreaming = useCallback(() => prepareTrainerStreamingRef.current(), [])
+  // Stable for the same memo; the ref it reads never changes identity.
+  const getSrmCadence = useCallback(() => refCadenceRef.current.value(Date.now()), [])
 
   return (
     <div className="min-h-screen bg-white">
@@ -1877,10 +1879,7 @@ export default function BluetoothDataLogger() {
             <TrainerPanel
               bluetoothAvailable={bluetoothSupported && isSecureContext}
               boardDeviceId={device?.id ?? null}
-              // Read on every page render (10 Hz while streaming, plus each reference
-              // meter notification), exactly as fresh as the old getter was - but as a
-              // number, so the memoized panel only re-renders when it changes.
-              srmCadence={refCadenceRef.current.value(Date.now())}
+              getSrmCadence={getSrmCadence}
               boardReady={isConnected && characteristic !== null}
               boardStreaming={isStreaming}
               onPrepareStreaming={prepareTrainerStreaming}
