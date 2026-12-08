@@ -27,7 +27,7 @@
  */
 
 import { cadenceCue, selectGuidanceCadence } from "@/lib/trainer/cadence-guidance"
-import { useEffect, useRef, useState } from "react"
+import { memo, useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { TrainerChart } from "@/components/trainer-chart"
@@ -51,18 +51,32 @@ import { manualModeFor, subModeFor, type ManualSubMode } from "@/lib/trainer/mod
 export interface TrainerPanelProps {
   /** bluetoothSupported && isSecureContext, from the page. */
   bluetoothAvailable: boolean
-  /** The connected CycloWatt board, so the trainer chooser can reject it. */
-  getSrmCadence: () => number | null
+  /**
+   * Latest SRM cadence in RPM (null when unavailable), as a VALUE rather than a
+   * getter: the panel is memoized, so a getter read during render would only be
+   * re-read when something else happened to re-render it.
+   */
+  srmCadence: number | null
   boardReady: boolean
   boardStreaming: boolean
+  /** Must keep a stable identity, or the memo below re-renders on every page tick. */
   onPrepareStreaming: () => Promise<void>
+  /** The connected CycloWatt board, so the trainer chooser can reject it. */
   boardDeviceId: string | null
 }
 
 /** Runner tick cadence while running; see the module comment on the other two sources. */
 const RUNNER_TICK_MS = 250
 
-export function TrainerPanel({ bluetoothAvailable, boardDeviceId, boardReady, boardStreaming, onPrepareStreaming, getSrmCadence }: TrainerPanelProps) {
+/*
+ * Memoized because the page re-renders on every 100 ms chart tick while the
+ * board streams, and this panel stays mounted (forceMount) even while its tab is
+ * hidden. Without memo that re-rendered the whole trainer subtree ten times a
+ * second for nothing; its own updates come from the controller snapshot.
+ */
+export const TrainerPanel = memo(TrainerPanelImpl)
+
+function TrainerPanelImpl({ bluetoothAvailable, boardDeviceId, boardReady, boardStreaming, onPrepareStreaming, srmCadence }: TrainerPanelProps) {
   /* The one collaborator that is not React, plus the mirror of its snapshot. */
   const { snapshot, controller } = useTrainerController({ boardDeviceId })
   const [cadenceGuidance, setCadenceGuidance] = useState(true)
@@ -269,7 +283,6 @@ export function TrainerPanel({ bluetoothAvailable, boardDeviceId, boardReady, bo
 
   const cadenceTarget = mode === "protocol" && runner.status === "running"
     ? runner.protocol.steps[runner.stepIndex]?.targetCadenceRpm : undefined
-  const srmCadence = getSrmCadence()
   const guidanceCadence = selectGuidanceCadence({ srm: srmCadence, trainer: live?.cadenceRpm ?? null, trainerStale: stale, connected })
   const cadenceMessage = cadenceCue(cadenceTarget, guidanceCadence)
 

@@ -1394,6 +1394,22 @@ export default function BluetoothDataLogger() {
     setPowerZoom({})
   }
 
+  // TrainerPanel is memoized, so its callback must keep one identity across the
+  // 10 Hz chart re-renders. The body still needs the CURRENT connection state, so
+  // the stable wrapper calls whatever the ref holds after the latest commit. It is
+  // only ever invoked from a click, i.e. after that commit.
+  const prepareTrainerStreamingRef = useRef<() => Promise<void>>(async () => {})
+  useEffect(() => {
+    prepareTrainerStreamingRef.current = async () => {
+      if (!isConnected || !characteristic) throw new Error("Connect the CycloWatt board first.")
+      setCsvCapture(true)
+      if (!isStreaming && !(await startDataStreaming(undefined, true))) {
+        throw new Error("CycloWatt streaming could not start. The protocol was not started.")
+      }
+    }
+  })
+  const prepareTrainerStreaming = useCallback(() => prepareTrainerStreamingRef.current(), [])
+
   return (
     <div className="min-h-screen bg-white">
       {/* Branded Header */}
@@ -1861,16 +1877,13 @@ export default function BluetoothDataLogger() {
             <TrainerPanel
               bluetoothAvailable={bluetoothSupported && isSecureContext}
               boardDeviceId={device?.id ?? null}
-              getSrmCadence={() => refCadenceRef.current.value(Date.now())}
+              // Read on every page render (10 Hz while streaming, plus each reference
+              // meter notification), exactly as fresh as the old getter was - but as a
+              // number, so the memoized panel only re-renders when it changes.
+              srmCadence={refCadenceRef.current.value(Date.now())}
               boardReady={isConnected && characteristic !== null}
               boardStreaming={isStreaming}
-              onPrepareStreaming={async () => {
-                if (!isConnected || !characteristic) throw new Error("Connect the CycloWatt board first.")
-                setCsvCapture(true)
-                if (!isStreaming && !(await startDataStreaming(undefined, true))) {
-                  throw new Error("CycloWatt streaming could not start. The protocol was not started.")
-                }
-              }}
+              onPrepareStreaming={prepareTrainerStreaming}
             />
           </TabsContent>
         </Tabs>
