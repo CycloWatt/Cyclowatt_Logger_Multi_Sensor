@@ -1120,6 +1120,11 @@ export default function BluetoothDataLogger() {
     setDevice(null)
     setService(null)
     setCharacteristic(null)
+    // The recording in dataBufferRef deliberately survives the disconnect so it can
+    // still be exported. Publish its final size now: the count is otherwise only
+    // refreshed by the chart tick, which can miss the last packets before the link
+    // dropped.
+    setRecordedCount(dataBufferRef.current.length)
     // Detach the battery listener with the session it belongs to - reconnecting
     // subscribes afresh, and a leftover listener would double-fire then.
     if (batteryCharacteristicRef.current && batteryHandlerRef.current) {
@@ -1389,6 +1394,24 @@ export default function BluetoothDataLogger() {
     setPowerZoom({})
   }
 
+  // TrainerPanel is memoized, so its callback must keep one identity across the
+  // 10 Hz chart re-renders. The body still needs the CURRENT connection state, so
+  // the stable wrapper calls whatever the ref holds after the latest commit. It is
+  // only ever invoked from a click, i.e. after that commit.
+  const prepareTrainerStreamingRef = useRef<() => Promise<void>>(async () => {})
+  useEffect(() => {
+    prepareTrainerStreamingRef.current = async () => {
+      if (!isConnected || !characteristic) throw new Error("Connect the CycloWatt board first.")
+      setCsvCapture(true)
+      if (!isStreaming && !(await startDataStreaming(undefined, true))) {
+        throw new Error("CycloWatt streaming could not start. The protocol was not started.")
+      }
+    }
+  })
+  const prepareTrainerStreaming = useCallback(() => prepareTrainerStreamingRef.current(), [])
+  // Stable for the same memo; the ref it reads never changes identity.
+  const getSrmCadence = useCallback(() => refCadenceRef.current.value(Date.now()), [])
+
   return (
     <div className="min-h-screen bg-white">
       {/* Branded Header */}
@@ -1592,21 +1615,34 @@ export default function BluetoothDataLogger() {
                   )}
                 </div>
 
-                {isConnected && connectionMode === "normal" && (
-                  <div className="flex gap-2 flex-wrap">
-                    {!isStreaming ? (
-                      <Button onClick={() => startDataStreaming()} variant="default">
-                        Start Streaming
+                {/* Export stays available after a disconnect (deliberate or a dropped
+                    link) as long as there is a recording, so a capture is never
+                    stranded in memory with no way to save it. */}
+                {((isConnected && connectionMode === "normal") || recordedCount > 0) && (
+                  <div className="space-y-2">
+                    <div className="flex gap-2 flex-wrap">
+                      {isConnected &&
+                        connectionMode === "normal" &&
+                        (!isStreaming ? (
+                          <Button onClick={() => startDataStreaming()} variant="default">
+                            Start Streaming
+                          </Button>
+                        ) : (
+                          <Button onClick={stopDataStreaming} variant="destructive">
+                            Stop Streaming
+                          </Button>
+                        ))}
+                      <Button onClick={exportToCSV} disabled={recordedCount === 0} className="flex items-center gap-2">
+                        <Download className="w-4 h-4" />
+                        Export to CSV ({recordedCount.toLocaleString()} samples)
                       </Button>
-                    ) : (
-                      <Button onClick={stopDataStreaming} variant="destructive">
-                        Stop Streaming
-                      </Button>
+                    </div>
+                    {!isConnected && recordedCount > 0 && (
+                      <div className="text-xs text-amber-700 p-2 bg-amber-50 border border-amber-200 rounded-lg">
+                        Device disconnected - the recording is kept. Export it before reconnecting: connecting
+                        starts a new stream, which clears it.
+                      </div>
                     )}
-                    <Button onClick={exportToCSV} disabled={recordedCount === 0} className="flex items-center gap-2">
-                      <Download className="w-4 h-4" />
-                      Export to CSV ({recordedCount.toLocaleString()} samples)
-                    </Button>
                   </div>
                 )}
 
@@ -1843,16 +1879,10 @@ export default function BluetoothDataLogger() {
             <TrainerPanel
               bluetoothAvailable={bluetoothSupported && isSecureContext}
               boardDeviceId={device?.id ?? null}
-              getSrmCadence={() => refCadenceRef.current.value(Date.now())}
+              getSrmCadence={getSrmCadence}
               boardReady={isConnected && characteristic !== null}
               boardStreaming={isStreaming}
-              onPrepareStreaming={async () => {
-                if (!isConnected || !characteristic) throw new Error("Connect the CycloWatt board first.")
-                setCsvCapture(true)
-                if (!isStreaming && !(await startDataStreaming(undefined, true))) {
-                  throw new Error("CycloWatt streaming could not start. The protocol was not started.")
-                }
-              }}
+              onPrepareStreaming={prepareTrainerStreaming}
             />
           </TabsContent>
         </Tabs>
